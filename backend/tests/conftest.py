@@ -60,6 +60,16 @@ class FakeStorage:
     def presigned_url(self, key, expires_sec=None):
         return f"http://minio.test/{key}?sig=x"
 
+    def presigned_put_url(self, key, expires_sec):
+        return f"http://minio.test/{key}?put-sig=x"
+
+    def object_size(self, key):
+        return self._p(key).stat().st_size if self._p(key).exists() else None
+
+    def put_bytes(self, key, data: bytes):  # test helper: what the browser's PUT to the presigned URL does
+        self._p(key).parent.mkdir(parents=True, exist_ok=True)
+        self._p(key).write_bytes(data)
+
     def delete(self, key):
         self.deleted.append(key)
         self._p(key).unlink(missing_ok=True)

@@ -290,6 +290,88 @@
         }
       }
     },
+    "/api/jobs/upload-url": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Create Upload Url",
+        "operationId": "create_upload_url_api_jobs_upload_url_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadUrlIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadUrlOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/from-upload": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Create Job From Upload",
+        "operationId": "create_job_from_upload_api_jobs_from_upload_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobFromUploadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}": {
       "get": {
         "tags": [
@@ -2043,6 +2125,65 @@
         ],
         "title": "JobCreated"
       },
+      "JobFromUploadIn": {
+        "properties": {
+          "upload_key": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Upload Key"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Filename"
+          },
+          "lang": {
+            "type": "string",
+            "title": "Lang"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "threshold": {
+            "type": "integer",
+            "title": "Threshold",
+            "default": 2
+          },
+          "duration_sec": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Sec"
+          }
+        },
+        "type": "object",
+        "required": [
+          "upload_key",
+          "filename",
+          "lang",
+          "mode"
+        ],
+        "title": "JobFromUploadIn"
+      },
       "JobOut": {
         "properties": {
           "id": {
@@ -2505,6 +2646,7 @@
           },
           "price": {
             "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Price"
           }
         },
@@ -2887,6 +3029,73 @@
         },
         "type": "object",
         "title": "Summaries"
+      },
+      "UploadUrlIn": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Filename"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "description": "file size in bytes"
+          },
+          "duration_sec": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Sec"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "size"
+        ],
+        "title": "UploadUrlIn"
+      },
+      "UploadUrlOut": {
+        "properties": {
+          "upload_url": {
+            "type": "string",
+            "title": "Upload Url",
+            "description": "PUT the file body here (no other headers needed besides Content-Type)"
+          },
+          "upload_key": {
+            "type": "string",
+            "title": "Upload Key"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "upload_url",
+          "upload_key",
+          "expires_in"
+        ],
+        "title": "UploadUrlOut"
       },
       "ValidationError": {
         "properties": {

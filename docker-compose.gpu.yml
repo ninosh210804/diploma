@@ -1,0 +1,69 @@
+# SummyAI on a GPU server: the same stack, but the worker runs the REAL pipeline on the GPU.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+#
+# Needs: a VM with an NVIDIA GPU, the NVIDIA driver, Docker + NVIDIA Container Toolkit (check: docker run --rm --gpus all
+# ubuntu nvidia-smi). Recommended GPU memory: 40-48 GB for the defaults (large-v3 + Qwen3-8B); on 24 GB set
+# SUMMARIZER_MODEL=Qwen/Qwen3-4B. See README, "Switching to the real pipeline".
+#
+# Every port is bound to 127.0.0.1 so nothing (Postgres, Redis, MinIO without TLS, the dev servers) is open to the
+# internet. Open the app through an SSH tunnel from your laptop:
+#   ssh -N -L 5173:localhost:5173 -L 8000:localhost:8000 -L 9000:localhost:9000 -L 9001:localhost:9001 user@gpu-server
+# then use http://localhost:5173 as usual (presigned audio URLs point to localhost:9000, which the tunnel forwards).
+# `!override` needs Docker Compose >= 2.24.4.
+
+services:
+  postgres:
+    ports: !override ["127.0.0.1:5432:5432"]
+  redis:
+    ports: !override ["127.0.0.1:6379:6379"]
+  minio:
+    ports: !override ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+  api:
+    ports: !override ["127.0.0.1:8000:8000"]
+  frontend:
+    ports: !override ["127.0.0.1:5173:5173"]
+
+  worker:
+    image: summyai-worker-gpu
+    build:
+      context: ./backend
+      args:
+        INSTALL_ML: "1"
+    environment:
+      PIPELINE_IMPL: real
+      PIPELINE_DEVICE: ${PIPELINE_DEVICE:-cuda}
+      MODEL_DIR: /models
+      HF_HOME: /models/hf                     # every Hugging Face download lands in the `models` volume
+      # model weights are downloaded on the first job (or with `python -m pipeline.real prefetch`)
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-float16}
+      WHISPER_BATCH_SIZE: ${WHISPER_BATCH_SIZE:-16}
+      DIARIZE: ${DIARIZE:-true}
+      DIARIZE_MODEL: ${DIARIZE_MODEL:-pyannote/speaker-diarization-community-1}
+      ALIGN_MODEL_EN: ${ALIGN_MODEL_EN:-}
+      ALIGN_MODEL_RU: ${ALIGN_MODEL_RU:-}
+      ALIGN_MODEL_KK: ${ALIGN_MODEL_KK:-}
+      MODEL_REPO_ID_EN: ${MODEL_REPO_ID_EN:-}
+      MODEL_REPO_ID_RU: ${MODEL_REPO_ID_RU:-}
+      MODEL_REPO_ID_KK: ${MODEL_REPO_ID_KK:-}
+      SCORER_CONTEXT: ${SCORER_CONTEXT:-0}
+      SCORER_MAX_LENGTH: ${SCORER_MAX_LENGTH:-0}
+      SCORER_THRESHOLDS: ${SCORER_THRESHOLDS:-}
+      SCORER_BATCH_SIZE: ${SCORER_BATCH_SIZE:-32}
+      SUMMARIZER_MODEL: ${SUMMARIZER_MODEL:-Qwen/Qwen3-8B}
+      SUMMARY_MAX_NEW_TOKENS: ${SUMMARY_MAX_NEW_TOKENS:-512}
+      SUMMARY_CHUNK_TOKENS: ${SUMMARY_CHUNK_TOKENS:-6000}
+    volumes:
+      - models:/models
+    shm_size: 2gb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  models:

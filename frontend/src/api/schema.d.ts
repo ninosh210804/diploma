@@ -110,6 +110,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/upload-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Upload Url */
+        post: operations["create_upload_url_api_jobs_upload_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/from-upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Job From Upload */
+        post: operations["create_job_from_upload_api_jobs_from_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -643,6 +677,26 @@ export interface components {
              */
             job_id: string;
         };
+        /** JobFromUploadIn */
+        JobFromUploadIn: {
+            /** Upload Key */
+            upload_key: string;
+            /** Filename */
+            filename: string;
+            /** Lang */
+            lang: string;
+            /** Mode */
+            mode: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Threshold
+             * @default 2
+             */
+            threshold: number;
+            /** Duration Sec */
+            duration_sec?: number | null;
+        };
         /**
          * JobOut
          * @description Status of one job (GET /api/jobs/{id}) and a row of the history list.
@@ -982,6 +1036,32 @@ export interface components {
             /** Baseline */
             baseline?: string | null;
         };
+        /** UploadUrlIn */
+        UploadUrlIn: {
+            /** Filename */
+            filename: string;
+            /**
+             * Size
+             * @description file size in bytes
+             */
+            size: number;
+            /** Duration Sec */
+            duration_sec?: number | null;
+            /** Mode */
+            mode?: string | null;
+        };
+        /** UploadUrlOut */
+        UploadUrlOut: {
+            /**
+             * Upload Url
+             * @description PUT the file body here (no other headers needed besides Content-Type)
+             */
+            upload_url: string;
+            /** Upload Key */
+            upload_key: string;
+            /** Expires In */
+            expires_in: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1181,6 +1261,72 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["Body_create_job_api_jobs_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_upload_url_api_jobs_upload_url_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadUrlIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadUrlOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_job_from_upload_api_jobs_from_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobFromUploadIn"];
             };
         };
         responses: {

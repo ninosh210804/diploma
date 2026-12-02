@@ -2,6 +2,7 @@ import logging
 import math
 import mimetypes
 import os
+import re
 import tempfile
 import uuid
 from pathlib import PurePosixPath
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 import services.jobs as job_service
 from api.deps import get_current_user
-from api.schemas import AudioUrlOut, JobCreated, JobOut, Page, ResultOut
+from api.schemas import AudioUrlOut, JobCreated, JobFromUploadIn, JobOut, Page, ResultOut, UploadUrlIn, UploadUrlOut
 from core.audio import probe_duration
 from core.config import get_settings
 from core.db import get_db
@@ -63,16 +64,9 @@ def create_job(
     storage: Storage = Depends(get_storage),
 ):
     s = get_settings()
-    if lang not in LANGS:
-        raise AppError(422, "invalid_language", f"lang must be one of {sorted(LANGS)}")
-    if mode not in MODES:
-        raise AppError(422, "invalid_mode", f"mode must be one of {sorted(MODES)}")
-    if not 0 <= threshold <= 4:
-        raise AppError(422, "invalid_threshold", "threshold must be between 0 and 4")
+    _check_params(lang, mode, threshold)
     filename = file.filename or "audio"
-    ext = PurePosixPath(filename).suffix.lower()
-    if ext not in ALLOWED_EXT:
-        raise AppError(415, "unsupported_format", f"Unsupported file type. Allowed: {', '.join(sorted(ALLOWED_EXT))}")
+    ext = _check_filename(filename)
 
     fd, tmp_path = tempfile.mkstemp(prefix="upload_", suffix=ext)
     try:
@@ -86,18 +80,11 @@ def create_job(
         if size == 0:
             raise AppError(422, "invalid_audio", "The file is empty.")
 
-        duration = probe_duration(tmp_path)
-        if duration is None:
-            raise AppError(422, "invalid_audio", "Could not read the audio file. Is it a valid recording?")
-        if duration > s.max_audio_minutes * 60:
-            raise AppError(
-                422, "audio_too_long", f"Audio is longer than {s.max_audio_minutes} minutes.",
-                max_minutes=s.max_audio_minutes, duration_sec=round(duration, 1),
-            )
-        check_upload_allowed(db, user, duration, mode)  # quota / plan limits
+        duration = _probe_or_fail(tmp_path)
+        _check_duration(db, user, duration, mode)
 
         job_id = uuid.uuid4()
-        audio_key = f"audio/{user.id}/{job_id}{ext}"
+        audio_key = _audio_key(user, job_id, ext)
         content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         try:
             storage.upload_file(audio_key, tmp_path, content_type)
@@ -108,6 +95,144 @@ def create_job(
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
 
+    return _create_and_enqueue(db, storage, user, job_id, audio_key, filename, title, lang, mode, threshold, duration, size)
+
+
+# ------------------------------------------------------------------ create (direct upload)
+# Serverless hosting (Vercel) caps request bodies at a few MB, so the browser uploads the audio straight to object storage:
+#   1. POST /jobs/upload-url     -> a presigned PUT URL for audio/<user>/<job id><ext>
+#   2. PUT <upload_url>          -> the file goes to R2/MinIO, never through the API
+#   3. POST /jobs/from-upload    -> the API checks the stored object and queues the job
+
+
+@router.post("/upload-url", response_model=UploadUrlOut)
+def create_upload_url(
+    body: UploadUrlIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    s = get_settings()
+    ext = _check_filename(body.filename)
+    if body.size <= 0:
+        raise AppError(422, "invalid_audio", "The file is empty.")
+    if body.size > s.max_upload_bytes:
+        raise AppError(413, "file_too_large", f"File is larger than {s.max_upload_mb} MB.", max_mb=s.max_upload_mb)
+    if body.mode is not None:
+        _check_mode(body.mode)
+    if body.duration_sec is not None:  # fail before a long upload, not after it
+        _check_duration(db, user, body.duration_sec, body.mode or "filtered")
+    key = _audio_key(user, uuid.uuid4(), ext)
+    expires = s.presign_upload_expires_sec
+    try:
+        url = storage.presigned_put_url(key, expires)
+    except Exception:
+        log.exception("could not presign an upload")
+        raise AppError(503, "storage_unavailable", "File storage is unavailable. Try again later.") from None
+    return UploadUrlOut(upload_url=url, upload_key=key, expires_in=expires)
+
+
+@router.post("/from-upload", status_code=202, response_model=JobCreated)
+def create_job_from_upload(
+    body: JobFromUploadIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    s = get_settings()
+    _check_params(body.lang, body.mode, body.threshold)
+    filename = body.filename or "audio"
+    match = _KEY_RE.fullmatch(body.upload_key)
+    if match is None or match["user"] != str(user.id):
+        raise AppError(422, "invalid_upload", "Unknown upload. Upload the file again.")
+    ext = match["ext"].lower()
+    if ext not in ALLOWED_EXT:
+        raise AppError(415, "unsupported_format", f"Unsupported file type. Allowed: {', '.join(sorted(ALLOWED_EXT))}")
+    try:
+        job_id = uuid.UUID(match["job"])
+    except ValueError:
+        raise AppError(422, "invalid_upload", "Unknown upload. Upload the file again.") from None
+    if db.get(Job, job_id) is not None:
+        raise AppError(409, "upload_already_used", "This upload already has a job.")
+
+    try:
+        size = storage.object_size(body.upload_key)
+    except Exception:
+        log.exception("could not read the uploaded object")
+        raise AppError(503, "storage_unavailable", "File storage is unavailable. Try again later.") from None
+    if size is None:
+        raise AppError(422, "upload_missing", "The upload did not finish. Upload the file again.")
+    try:
+        if size == 0:
+            raise AppError(422, "invalid_audio", "The file is empty.")
+        if size > s.max_upload_bytes:
+            raise AppError(413, "file_too_large", f"File is larger than {s.max_upload_mb} MB.", max_mb=s.max_upload_mb)
+        duration = body.duration_sec
+        if duration is None:  # the browser could not decode it: download and probe (rare; the worker re-checks anyway)
+            tmp_path = storage.download_to_temp(body.upload_key, suffix=ext)
+            try:
+                duration = _probe_or_fail(tmp_path)
+            finally:
+                os.unlink(tmp_path)
+        _check_duration(db, user, duration, body.mode)
+    except AppError:
+        storage.delete(body.upload_key)  # rejected: don't keep the file
+        raise
+    return _create_and_enqueue(
+        db, storage, user, job_id, body.upload_key, filename, body.title, body.lang, body.mode, body.threshold, duration, size,
+    )
+
+
+# ------------------------------------------------------------------ create helpers
+
+_KEY_RE = re.compile(r"audio/(?P<user>[0-9a-f-]{36})/(?P<job>[0-9a-f-]{36})(?P<ext>\.[A-Za-z0-9]{1,5})")
+
+
+def _audio_key(user: User, job_id: uuid.UUID, ext: str) -> str:
+    return f"audio/{user.id}/{job_id}{ext}"
+
+
+def _check_mode(mode: str) -> None:
+    if mode not in MODES:
+        raise AppError(422, "invalid_mode", f"mode must be one of {sorted(MODES)}")
+
+
+def _check_params(lang: str, mode: str, threshold: int) -> None:
+    if lang not in LANGS:
+        raise AppError(422, "invalid_language", f"lang must be one of {sorted(LANGS)}")
+    _check_mode(mode)
+    if not 0 <= threshold <= 4:
+        raise AppError(422, "invalid_threshold", "threshold must be between 0 and 4")
+
+
+def _check_filename(filename: str) -> str:
+    ext = PurePosixPath(filename).suffix.lower()
+    if ext not in ALLOWED_EXT:
+        raise AppError(415, "unsupported_format", f"Unsupported file type. Allowed: {', '.join(sorted(ALLOWED_EXT))}")
+    return ext
+
+
+def _probe_or_fail(path: str) -> float:
+    duration = probe_duration(path)
+    if duration is None:
+        raise AppError(422, "invalid_audio", "Could not read the audio file. Is it a valid recording?")
+    return duration
+
+
+def _check_duration(db: Session, user: User, duration: float, mode: str) -> None:
+    s = get_settings()
+    if duration > s.max_audio_minutes * 60:
+        raise AppError(
+            422, "audio_too_long", f"Audio is longer than {s.max_audio_minutes} minutes.",
+            max_minutes=s.max_audio_minutes, duration_sec=round(duration, 1),
+        )
+    check_upload_allowed(db, user, duration, mode)  # quota / plan limits
+
+
+def _create_and_enqueue(
+    db: Session, storage: Storage, user: User, job_id: uuid.UUID, audio_key: str, filename: str, title: str | None,
+    lang: str, mode: str, threshold: int, duration: float, size: int,
+) -> JobCreated:
     clean_title = (title or "").strip() or PurePosixPath(filename).stem or "Untitled"
     job = Job(
         id=job_id, user_id=user.id, title=clean_title[:300], lang=lang, mode=mode, threshold=threshold,

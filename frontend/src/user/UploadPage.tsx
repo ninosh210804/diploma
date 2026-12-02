@@ -94,6 +94,7 @@ export default function UploadPage() {
     form.append('mode', mode)
     if (title.trim()) form.append('title', title.trim())
     form.append('threshold', String(threshold))
+    if (duration != null) form.append('duration_sec', String(duration))
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setProgress(0)

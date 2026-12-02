@@ -1,8 +1,9 @@
-# Optional: ML dependencies for the REAL pipeline (backend/pipeline/real/).
-# Not installed in the dev image. Build the GPU image with:
-#   docker build --build-arg INSTALL_ML=1 -t summyai-backend-gpu backend/
-# Zhaniya pins the exact versions when she integrates the real pipeline.
-whisperx
-torch
-transformers
-huggingface_hub
+# ML dependencies for the REAL pipeline (backend/pipeline/real/). Not installed in the dev image.
+# GPU image:  docker compose -f docker-compose.yml -f docker-compose.gpu.yml build worker
+# whisperx 3.8.6 pins torch 2.8 (CUDA 12.8 wheels on Linux x86_64), pyannote.audio 4 and huggingface-hub < 1.
+whisperx==3.8.6
+# Qwen3 needs transformers >= 4.51; transformers 5 requires huggingface-hub >= 1, which whisperx does not allow yet
+transformers>=4.51,<5
+accelerate>=1.0
+sentencepiece>=0.2   # tokenizers of XLM-R / mT5-style classifiers
+protobuf>=4

@@ -199,11 +199,47 @@ The backend talks to the pipeline through **one function and one result shape**
 run_pipeline(audio_path, lang, mode, threshold=2, on_progress=None) -> PipelineResult
 ```
 
-1. Add the implementation in `backend/pipeline/real/__init__.py`, exporting `run_pipeline` with that signature. Raise
-   `PipelineError(stage, message)` on failure; load models once per worker process.
-2. Install the ML dependencies in the worker image: `docker build --build-arg INSTALL_ML=1 backend/` (adds
-   `backend/requirements-ml.txt`, kept out of the dev image).
-3. Set `PIPELINE_IMPL=real` (and `MODEL_REPO_ID`, `MODEL_DIR`, `HF_TOKEN`) in `.env`, then run the worker on a GPU machine.
+The real implementation lives in [`backend/pipeline/real/`](backend/pipeline/real/):
+
+| Stage | Module | Model (env var) |
+| --- | --- | --- |
+| Transcribing | `asr.py` | WhisperX `large-v3` (`WHISPER_MODEL`) + wav2vec2 word alignment (en, ru; `ALIGN_MODEL_KK` optional) + pyannote diarization (`DIARIZE_MODEL`) |
+| Scoring | `scorer.py` | our fine-tuned importance classifier (`MODEL_REPO_ID`, optional `MODEL_REPO_ID_EN/RU/KK`) |
+| Summarizing | `summarizer.py` | instruction-tuned LLM, default `Qwen/Qwen3-8B` (`SUMMARIZER_MODEL`), greedy decoding, map-reduce for long transcripts |
+
+The filtered and the baseline summary use the **same prompts and the same procedure**; only the input differs
+(kept segments vs. all segments), so the comparison measures the effect of importance filtering.
+
+### Running it on a GPU server
+
+> **Public demo for testers** (Vercel + Neon + Upstash + Cloudflare R2 + a RunPod GPU worker): see
+> [docs/DEPLOY.md](docs/DEPLOY.md). The section below is the single-VM alternative.
+
+The whole stack runs on one rented GPU **VM** (Docker must run on it, so a provider that gives you a container
+"pod" instead of a VM will not work). Requirements: NVIDIA driver, Docker with Compose ≥ 2.24.4, NVIDIA Container
+Toolkit (`docker run --rm --gpus all ubuntu nvidia-smi` must print the GPU). GPU memory: 40–48 GB for the defaults
+(e.g. L40S, A6000, A100 40 GB); on 24 GB set `SUMMARIZER_MODEL=Qwen/Qwen3-4B`.
+
+1. On huggingface.co, accept the terms of `pyannote/speaker-diarization-community-1` and create a read token.
+   If the importance model is in a private repo, the token's account needs access to it.
+2. On the server: clone the repo, `cp .env.example .env`, set `MINIO_IMAGE`, `HF_TOKEN`, `MODEL_REPO_ID`
+   (and `SCORER_CONTEXT` if the classifier was trained with neighbouring segments), a real `JWT_SECRET` and passwords.
+3. Build and start:
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+   # one-time: download every model into the `models` volume and check that all of them load
+   docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm worker python -m pipeline.real prefetch
+   # try one file without the web app
+   docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm -v "$PWD/sample.mp3:/tmp/a.mp3" \
+     worker python -m pipeline.real run /tmp/a.mp3 --lang kk --mode both
+   ```
+4. All ports are bound to `127.0.0.1` on the server. Open the app through an SSH tunnel from your laptop:
+   ```bash
+   ssh -N -L 5173:localhost:5173 -L 8000:localhost:8000 -L 9000:localhost:9000 -L 9001:localhost:9001 user@server
+   ```
+   then use http://localhost:5173 as usual.
+
+The worker loads the models on its first job (about a minute from the volume) and keeps them in GPU memory.
 
 **Never commit model weights, tokens or datasets.** Weights live on a private Hugging Face repo or a GitHub Release and
 are downloaded on worker start; `.gitignore` already excludes `*.bin`, `*.safetensors`, `*.pt`, `*.ckpt`, audio files
@@ -219,5 +255,5 @@ Every setting is an environment variable (see [`.env.example`](.env.example)): `
 
 ## Not in scope (yet)
 
-Production deployment, the real ML models and their integration, payment processing (plans are assigned by an admin),
+Production deployment (HTTPS, managed database), payment processing (plans are assigned by an admin),
 password reset and e-mail verification.

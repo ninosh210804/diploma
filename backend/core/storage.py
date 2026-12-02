@@ -77,6 +77,19 @@ class Storage:
             self.bucket, key, expires=timedelta(seconds=expires_sec or self.settings.presign_expires_sec)
         )
 
+    def presigned_put_url(self, key: str, expires_sec: int) -> str:
+        """URL the browser PUTs the file to directly (big uploads can't pass through serverless functions)."""
+        return self.public_client.presigned_put_object(self.bucket, key, expires=timedelta(seconds=expires_sec))
+
+    def object_size(self, key: str) -> int | None:
+        """Size in bytes, or None if there is no such object."""
+        try:
+            return self.client.stat_object(self.bucket, key).size
+        except S3Error as exc:
+            if exc.code in ("NoSuchKey", "NoSuchObject", "NotFound"):
+                return None
+            raise
+
     def delete(self, key: str) -> None:
         try:
             self.client.remove_object(self.bucket, key)

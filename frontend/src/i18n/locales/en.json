@@ -58,7 +58,10 @@
     "invalid_expiry": "The expiry date must be in the future.",
     "cannot_modify_self": "You can't block or demote your own account.",
     "storage_unavailable": "File storage is unavailable. Please try again in a moment.",
-    "service_unavailable": "The service is temporarily unavailable. Please try again in a moment."
+    "service_unavailable": "The service is temporarily unavailable. Please try again in a moment.",
+    "invalid_upload": "This upload is not valid any more. Please upload the file again.",
+    "upload_missing": "The upload did not finish. Please upload the file again.",
+    "upload_already_used": "This file was already submitted."
   },
   "landing": {
     "nav": {

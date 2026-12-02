@@ -18,6 +18,9 @@ RUN pip install -r requirements.txt
 # GPU / real-pipeline image:  docker build --build-arg INSTALL_ML=1 ...  (adds requirements-ml.txt)
 ARG INSTALL_ML=0
 RUN if [ "$INSTALL_ML" = "1" ]; then pip install -r requirements-ml.txt; fi
+# faster-whisper (CTranslate2) loads cuDNN / cuBLAS from the pip-installed NVIDIA wheels that come with torch.
+# The paths don't exist in the dev image, which is harmless.
+ENV LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib:/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib
 
 COPY . .
 RUN chmod +x entrypoint.sh

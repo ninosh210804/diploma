@@ -25,7 +25,11 @@ celery_app.conf.update(
     # publishing from the API while Redis is down must fail fast (the API answers 503 queue_unavailable)
     task_publish_retry_policy={"max_retries": 1, "interval_start": 0, "interval_step": 0.2, "interval_max": 0.5},
     broker_connection_timeout=2,
-    broker_transport_options={"visibility_timeout": 6 * 3600},  # jobs can run for a long time
+    broker_transport_options={
+        "visibility_timeout": 6 * 3600,  # jobs can run for a long time
+        # how long an idle worker blocks per poll (kombu turns it into the BRPOP timeout); see BROKER_POLLING_INTERVAL
+        "polling_interval": settings.broker_polling_interval,
+    },
     task_ignore_result=True,          # state lives in PostgreSQL, not in a Celery result backend
     timezone="UTC",
     beat_schedule={

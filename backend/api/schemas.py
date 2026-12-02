@@ -99,6 +99,31 @@ class JobCreated(BaseModel):
     job_id: uuid.UUID
 
 
+class UploadUrlIn(BaseModel):
+    filename: str = Field(max_length=500)
+    size: int = Field(description="file size in bytes")
+    # optional, for an early answer before a long upload: same checks as /jobs/from-upload
+    duration_sec: float | None = Field(default=None, gt=0)
+    mode: str | None = None
+
+
+class UploadUrlOut(BaseModel):
+    upload_url: str = Field(description="PUT the file body here (no other headers needed besides Content-Type)")
+    upload_key: str
+    expires_in: int
+
+
+class JobFromUploadIn(BaseModel):
+    upload_key: str = Field(max_length=200)
+    filename: str = Field(max_length=500)
+    lang: str
+    mode: str
+    title: str | None = Field(default=None, max_length=300)
+    threshold: int = 2
+    # measured in the browser; when missing the API downloads the file and measures it
+    duration_sec: float | None = Field(default=None, gt=0)
+
+
 class WordCounts(BaseModel):
     filtered: int | None = None
     baseline: int | None = None

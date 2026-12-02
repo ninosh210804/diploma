@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from celery.signals import worker_process_init, worker_ready
 from sqlalchemy import update
 
+from core.audio import probe_duration
 from core.config import get_settings
 from core.db import SessionLocal
 from core.storage import Storage, get_storage
@@ -82,7 +83,25 @@ def _claim(job_id: uuid.UUID) -> tuple[str, dict | None]:
         if not job.audio_key:
             mark_failed(db, job, "The audio file is missing.")
             return "skipped", None
-        return "claimed", {"audio_key": job.audio_key, "lang": job.lang, "mode": job.mode, "threshold": job.threshold}
+        return "claimed", {
+            "audio_key": job.audio_key, "lang": job.lang, "mode": job.mode, "threshold": job.threshold,
+            "duration_sec": job.duration_sec,
+        }
+
+
+def _verify_duration(job_id: uuid.UUID, path: str, claimed: float | None, max_minutes: int) -> str | None:
+    """Direct uploads report the duration measured in the browser. Measure the real file: correct the stored duration
+    (it counts against the monthly quota) and refuse audio over the limit. Returns an error message or None."""
+    measured = probe_duration(path)
+    if measured is None:  # not readable here; the pipeline reports a proper error if the audio is really broken
+        return None
+    if measured > max_minutes * 60 + 5:
+        return f"Audio is longer than {max_minutes} minutes."
+    if claimed is None or abs(measured - claimed) > 1.0:
+        with SessionLocal() as db:
+            db.execute(update(Job).where(Job.id == job_id).values(duration_sec=measured))
+            db.commit()
+    return None
 
 
 def run_job(job_id: uuid.UUID, storage: Storage | None = None, pipeline=None) -> str:
@@ -102,6 +121,10 @@ def run_job(job_id: uuid.UUID, storage: Storage | None = None, pipeline=None) ->
         tracker = ProgressTracker(SessionLocal, job_id, mode, settings.progress_write_interval_sec)
         with Heartbeat(job_id, settings.job_heartbeat_sec):  # covers the download too (big files, slow disks)
             tmp_path = storage.download_to_temp(audio_key, suffix=PurePosixPath(audio_key).suffix)
+            problem = _verify_duration(job_id, tmp_path, params["duration_sec"], settings.max_audio_minutes)
+            if problem:
+                _fail(job_id, problem)
+                return "failed"
             result = run(tmp_path, lang, mode, threshold, on_progress=tracker)
         with SessionLocal() as db:
             job = db.get(Job, job_id)

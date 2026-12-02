@@ -1,8 +1,28 @@
 """Application settings, read from environment variables (see .env.example)."""
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def normalize_database_url(url: str) -> str:
+    """Hosted Postgres (Neon, the Vercel integration) hands out `postgres://` / `postgresql://` URLs; SQLAlchemy needs the
+    psycopg 3 driver spelled out."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+def normalize_redis_url(url: str) -> str:
+    """Celery refuses a TLS (`rediss://`, e.g. Upstash) URL without `ssl_cert_reqs`; default to verifying the certificate."""
+    if not url.startswith("rediss://"):
+        return url
+    parts = urlsplit(url)
+    query = dict(parse_qsl(parts.query))
+    query.setdefault("ssl_cert_reqs", "required")
+    return urlunsplit(parts._replace(query=urlencode(query)))
 
 
 class Settings(BaseSettings):
@@ -10,7 +30,13 @@ class Settings(BaseSettings):
 
     # infrastructure
     database_url: str = "postgresql+psycopg://summyai:summyai@localhost:5432/summyai"
-    redis_url: str = "redis://localhost:6379/0"
+    # seconds to wait for a database connection; serverless Postgres (Neon) can take a few seconds to wake up
+    db_connect_timeout: int = 3
+    # REDIS_URL, or KV_URL as set by the Upstash integration on Vercel
+    redis_url: str = Field(default="redis://localhost:6379/0", validation_alias=AliasChoices("redis_url", "kv_url"))
+    # seconds an idle worker blocks on Redis per poll. 1 = instant shutdown in dev; ~30 keeps a hosted Redis that bills
+    # per command (Upstash) cheap. New jobs are picked up immediately either way.
+    broker_polling_interval: float = 1.0
     s3_endpoint: str = "http://localhost:9000"
     # Endpoint the *browser* uses for presigned URLs (inside docker `s3_endpoint` is http://minio:9000).
     s3_public_endpoint: str = ""
@@ -19,6 +45,7 @@ class Settings(BaseSettings):
     s3_secret_key: str = "minioadmin"
     s3_region: str = "us-east-1"
     presign_expires_sec: int = 3600
+    presign_upload_expires_sec: int = 3 * 3600  # a 500 MB upload on a slow connection
 
     # upload limits
     max_upload_mb: int = 500
@@ -51,6 +78,16 @@ class Settings(BaseSettings):
     progress_write_interval_sec: float = Field(default=1.0, description="throttle for progress writes")
     job_heartbeat_sec: float = Field(default=15.0, description="how often a running job proves that its worker is alive")
     job_stale_sec: int = Field(default=120, description="a running job without a heartbeat for this long is failed (retryable)")
+
+    @field_validator("database_url")
+    @classmethod
+    def _db_url(cls, v: str) -> str:
+        return normalize_database_url(v)
+
+    @field_validator("redis_url")
+    @classmethod
+    def _redis_url(cls, v: str) -> str:
+        return normalize_redis_url(v)
 
     @property
     def cors_origin_list(self) -> list[str]:
